@@ -26,8 +26,9 @@ jobs:
 
     services:
       database:
-        # Must stay the same image as in adas-cloud/docker-compose.yml.
-        image: postgis/postgis:17-3.5
+        # Must stay the same line as in adas-cloud/docker-compose.yml: the same
+        # digest, so the checks run on exactly the database image of the laptop.
+        image: postgis/postgis:18-3.6@sha256:4a43e3c3e5d55b9208240fc71db543b79c638766280c625a425bd0a2390989c4
         env:
           POSTGRES_USER: adas_user
           # Not a secret: this database exists only for the minutes the job runs.
