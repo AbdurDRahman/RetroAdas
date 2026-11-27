@@ -140,7 +140,7 @@ All Stage 0 tasks are done (see `DONE.md`).
 
 ### C-201 Provision the VM
 - **Goal:** one VM that runs the same compose stack as the laptop.
-- **Done when:** VM up (size + region recorded), NSG allows only 22/80/443, Docker installed, SSH key access only; steps written in `docs/deploy-vm.md`.
+- **Done when:** VM up (size + region recorded), NSG allows only 22/80/443, Docker installed, SSH key access only; the database image checked for a newer digest before the first deploy (`README.md`, "Moving to a newer database image"); steps written in `docs/deploy-vm.md`.
 - **Touches:** `docs/deploy-vm.md`, optional `deploy/vm/` scripts.
 - **Depends on:** C-113
 - **Discuss:** VM size vs credits; Postgres on the same VM for now (yes, per feature-2).
@@ -202,7 +202,7 @@ All Stage 0 tasks are done (see `DONE.md`).
 
 ### C-302 Postgres on its own VM
 - **Goal:** split the database from the API, as planned in feature-2 — only `DATABASE_URL` changes.
-- **Done when:** database VM running the pinned PostGIS version, data migrated from the Stage 2 VM, reachable only from cluster nodes; the API pool sized so replicas × `max_open_conns` < `max_connections`.
+- **Done when:** database VM running the pinned database image (checked for a newer digest first, as in C-201), data migrated from the Stage 2 VM, reachable only from cluster nodes; the API pool sized so replicas × `max_open_conns` < `max_connections`.
 - **Touches:** `deploy/`, `config/` (pool settings), docs.
 - **Depends on:** C-301
 - **Discuss:** Postgres in Docker vs native on the database VM.

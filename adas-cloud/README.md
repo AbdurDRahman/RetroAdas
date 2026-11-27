@@ -86,7 +86,7 @@ exactly like the documented request format from day one.
 Needs Docker (on WSL: Docker Desktop with WSL integration enabled) and Go 1.24.
 
 ```bash
-# 1. Start Postgres 17 + PostGIS 3.5. The first start creates the empty
+# 1. Start Postgres 18 + PostGIS 3.6. The first start creates the empty
 #    adas_dev and adas_test databases.
 docker compose up -d --wait database
 
@@ -132,6 +132,26 @@ Until the first deploy to the Azure VM (Stage 2), an applied file may still be
 edited in place, followed by `docker compose down -v`. From Stage 2 on, never
 edit an applied file: it would be skipped, and the databases would quietly
 differ from the file. Add a new one instead.
+
+### Moving to a newer database image
+
+The image is named by tag and digest, so it never changes by itself (why:
+`docs/design.md` section 9). To move to a newer one:
+
+1. See what a tag holds today, without downloading it:
+   `docker buildx imagetools inspect postgis/postgis:18-3.6` (the `Digest:` line), and
+   `docker buildx imagetools inspect postgis/postgis:18-3.6 --format '{{json .Image.Config.Env}}'`
+   (the `PG_VERSION` and `POSTGIS_VERSION` it contains).
+2. Put the same `tag@digest` in `docker-compose.yml` and in
+   `../.github/workflows/adas-cloud-tests.yml`.
+3. `docker compose down -v`, `docker compose up -d --wait database`,
+   `go run ./cmd/migrate`, `go test ./...`. Deleting the data is fine on the laptop;
+   a deployed database moving to a new **major** Postgres version needs a real upgrade
+   (`pg_upgrade`, or a dump and restore) instead.
+4. Update the version in `docs/design.md` section 9.
+
+A new major Postgres version may also move the image's data folder: from 18 on the
+volume is mounted at `/var/lib/postgresql`, not `/var/lib/postgresql/data`.
 
 ## How work is organized
 

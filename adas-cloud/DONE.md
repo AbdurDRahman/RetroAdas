@@ -19,6 +19,11 @@ Entry template:
 
 ---
 
+### C-122 Database image upgraded and pinned exactly — 2026-11-27 — `2364a5c`
+- **Changed:** `17-3.5` (a tag no longer updated: Postgres 17.5, PostGIS 3.5.2) → `postgis/postgis:18-3.6` (Postgres 18.6, PostGIS 3.6.4) by tag and digest, in `docker-compose.yml` and the GitHub workflow; volume mounted at `/var/lib/postgresql`; `README.md` says how to move to a newer image.
+- **Decided:** design section 9. Also: the old version was chosen from memory, never checked on Docker Hub, so C-003's "3.5.2 is pinned" was never true of a bare tag; `docker buildx imagetools inspect` reads a tag's versions without downloading it; the job's database was reproduced locally with `docker run` before pushing.
+- **Follow-ups:** — (C-201 and C-302 gained the image check)
+
 ### C-118 Road-following search — 2026-11-15 — `d5ceba9`, `9532592`
 - **Changed:** `FindNearby` also returns hazards whose approach path passes the vehicle in its direction of travel, with the distance by road; every hazard is marked `road` or `straight_ahead`; tests on drawn shapes and on 5 kilometers of the M-2 through the Salt Range (`internal/hazards/testdata/`, from OpenStreetMap).
 - **Decided:** design section 5 (no limit on the distance along a path and returning hazards whose paths don't match are the user's calls). Also: on the real bends the circle alone missed the pothole at 3 of 6 places and the paths found it at all 6, within 2 meters by road; no mapped road runs beside that stretch, so the parallel-road case moved to C-121; a service road still matches for its first 60 meters, while it is within 20 meters of the motorway; one test may not open a second transaction while the first holds a tag's lock (the run hangs); tests that passed at once were checked by breaking the code on purpose.
