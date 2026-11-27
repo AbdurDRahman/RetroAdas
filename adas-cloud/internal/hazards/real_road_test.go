@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lib/pq"
@@ -16,23 +18,36 @@ import (
 	"github.com/AbdurDRahman/RetroAdas/adas-cloud/internal/hazards"
 )
 
-// --- fixtures: a real road ---
+// --- fixtures: real roads ---
 //
-// testdata/salt_range_m2.geojson holds about 5 kilometers of the M-2 motorway
-// through the Salt Range, both carriageways, from OpenStreetMap (credit and
+// The files in testdata/ hold real road shapes from OpenStreetMap (credit and
 // details in testdata/README.md). These helpers let a test say "the vehicle
 // is 300 meters along the southbound carriageway" and get the real position
 // and the real direction of the road there.
 
-// testRoad is one road of the file: its points in driving order.
+// The test data files, one per place.
+const (
+	// About 5 kilometers of the M-2 motorway through the Salt Range, both
+	// carriageways: bends on a fast road.
+	saltRangeTestDataFile = "salt_range_m2.geojson"
+
+	// About 3 kilometers of the SP51 on Monte Limbara, Sardinia: a zigzag of
+	// 19 hairpins, its legs stacked 21 meters apart or more.
+	monteLimbaraTestDataFile = "monte_limbara_sp51.geojson"
+)
+
+// testRoad is one road of a file: its points in driving order.
 type testRoad struct {
 	longitudes []float64
 	latitudes  []float64
 }
 
-func loadTestRoad(test *testing.T, name string) testRoad {
+// loadTestRoad reads one road, by its name, from one file in testdata/. A
+// file can hold several roads (two carriageways and a service road, for
+// example), so a test asks for each road it needs.
+func loadTestRoad(test *testing.T, fileName string, roadName string) testRoad {
 	test.Helper()
-	fileContent, err := os.ReadFile("testdata/salt_range_m2.geojson")
+	fileContent, err := os.ReadFile(filepath.Join("testdata", fileName))
 	require.NoError(test, err)
 
 	var file struct {
@@ -49,7 +64,7 @@ func loadTestRoad(test *testing.T, name string) testRoad {
 	require.NoError(test, json.Unmarshal(fileContent, &file))
 
 	for _, feature := range file.Features {
-		if feature.Properties.Name != name {
+		if feature.Properties.Name != roadName {
 			continue
 		}
 		var road testRoad
@@ -59,7 +74,7 @@ func loadTestRoad(test *testing.T, name string) testRoad {
 		}
 		return road
 	}
-	require.FailNow(test, "no road named "+name+" in the test data")
+	require.FailNow(test, "no road named "+roadName+" in testdata/"+fileName)
 	return testRoad{}
 }
 
@@ -90,31 +105,98 @@ func placeOnRoad(test *testing.T, transaction *sql.Tx, road testRoad, metersAlon
 	return position, headingDegrees
 }
 
-// trailAlongRoad is what a device driving the road would have recorded: a
-// point every 25 meters, from fromMeters up to (not including) toMeters, where
-// it sends its report.
+// The device's recording rule (docs/design.md section 5). The server doesn't
+// know these numbers, it only checks the trail's limits, so they live here.
+const (
+	deviceTrailPointEveryMeters         = 25
+	deviceTrailPointAfterTurningDegrees = 30
+)
+
+// roadSample is where a vehicle driving the road is at one meter, and which
+// way it is heading there.
+type roadSample struct {
+	metersAlong    float64
+	position       hazards.Position
+	headingDegrees float64
+}
+
+// trailAlongRoad is what a device driving the road would have recorded, from
+// fromMeters up to (not including) toMeters, where it sends its report. Like a
+// device, it records a point every 25 meters driven, and also as soon as its
+// heading has turned more than 30° since the last point, so a bend keeps its
+// shape.
 func trailAlongRoad(test *testing.T, transaction *sql.Tx, road testRoad, fromMeters float64, toMeters float64) []hazards.Position {
 	test.Helper()
+	samples := samplesEveryMeter(test, transaction, road, fromMeters, toMeters)
+
+	lastRecorded := samples[0]
+	trail := []hazards.Position{lastRecorded.position}
+	for _, sample := range samples[1:] {
+		drivenSinceLastPointMeters := sample.metersAlong - lastRecorded.metersAlong
+		turnedSinceLastPointDegrees := smallerAngleBetweenDegrees(sample.headingDegrees, lastRecorded.headingDegrees)
+		if drivenSinceLastPointMeters < deviceTrailPointEveryMeters && turnedSinceLastPointDegrees <= deviceTrailPointAfterTurningDegrees {
+			continue
+		}
+		trail = append(trail, sample.position)
+		lastRecorded = sample
+	}
+	return trail
+}
+
+// samplesEveryMeter plays the role of the device's positioning receiver: the
+// vehicle's position and heading at every meter of the road, so that
+// trailAlongRoad can apply the recording rule exactly as a device would. The
+// heading is the road's direction over the next meter, as a receiver works it
+// out from movement.
+func samplesEveryMeter(test *testing.T, transaction *sql.Tx, road testRoad, fromMeters float64, toMeters float64) []roadSample {
+	test.Helper()
 	rows, err := transaction.Query(
-		roadLineSQL+`
-		 SELECT ST_Y(place::geometry), ST_X(place::geometry)
-		 FROM road,
-		      generate_series($3::numeric, $4::numeric - 25, 25) AS meters_along,
-		      LATERAL (SELECT ST_LineInterpolatePoint(line, meters_along::double precision / ST_Length(line)) AS place) AS located
+		roadLineSQL+`,
+		 placed AS (
+		     -- One point every meter along the whole road, placed in a single
+		     -- pass: the n-th point is n meters along. Placing each point
+		     -- separately (ST_LineInterpolatePoint) walks the line from its
+		     -- start every time and made these tests fifteen times slower; cutting
+		     -- the stretch out first (ST_LineSubstring) gave the wrong part of
+		     -- the road on a geography line.
+		     SELECT (ST_DumpPoints(ST_LineInterpolatePoints(line, 1 / ST_Length(line))::geometry)).*
+		     FROM road
+		 ),
+		 samples AS (
+		     SELECT path[1]::double precision AS meters_along,
+		            geom::geography AS place,
+		            -- The heading is the direction to the next sample, one
+		            -- meter on.
+		            degrees(ST_Azimuth(geom::geography, lead(geom::geography) OVER (ORDER BY path[1]))) AS heading_degrees
+		     FROM placed
+		 )
+		 SELECT meters_along, ST_Y(place::geometry), ST_X(place::geometry), heading_degrees
+		 FROM samples
+		 WHERE meters_along >= $3 AND meters_along < $4
+		   -- The road's last point has no next one, so no heading.
+		   AND heading_degrees IS NOT NULL
 		 ORDER BY meters_along`,
 		pq.Array(road.longitudes), pq.Array(road.latitudes), fromMeters, toMeters,
 	)
 	require.NoError(test, err)
 	defer rows.Close()
 
-	var trail []hazards.Position
+	var samples []roadSample
 	for rows.Next() {
-		var position hazards.Position
-		require.NoError(test, rows.Scan(&position.Latitude, &position.Longitude))
-		trail = append(trail, position)
+		var sample roadSample
+		require.NoError(test, rows.Scan(&sample.metersAlong, &sample.position.Latitude, &sample.position.Longitude, &sample.headingDegrees))
+		samples = append(samples, sample)
 	}
 	require.NoError(test, rows.Err())
-	return trail
+	require.NotEmpty(test, samples, "no road between %.0f and %.0f meters", fromMeters, toMeters)
+	return samples
+}
+
+// smallerAngleBetweenDegrees is the smaller angle between two compass
+// directions: 350° and 10° are 20° apart, not 340°.
+func smallerAngleBetweenDegrees(firstDegrees float64, secondDegrees float64) float64 {
+	difference := math.Mod(math.Abs(firstDegrees-secondDegrees), 360)
+	return math.Min(difference, 360-difference)
 }
 
 // metersAlongRoadNearestTo returns how far along the road its nearest place to
@@ -179,13 +261,60 @@ func searchFromRoad(test *testing.T, transaction *sql.Tx, road testRoad, metersA
 	return searchResult.Hazards
 }
 
-// --- tests on the real road ---
+// --- tests on the real roads ---
+
+// The test trails must look like the trails real devices send, or the tests
+// below would check the search against shapes no device produces. A device
+// adds a point whenever its heading has turned more than 30°, so on a hairpin
+// its trail follows the bend instead of cutting straight across it, and the
+// trail is as long as the road (docs/design.md section 5).
+func TestRealRoadATestTrailFollowsTheHairpinsLikeADeviceTrail(test *testing.T) {
+	sp51 := loadTestRoad(test, monteLimbaraTestDataFile, "sp51_eastbound")
+	transaction := testdatabase.NewTransaction(test)
+
+	// 1,250 to 2,250 meters along holds 10 of the road's hairpins.
+	trail := trailAlongRoad(test, transaction, sp51, 1250, 2250)
+	// The server ends every path with the reported position.
+	reportPosition, _ := placeOnRoad(test, transaction, sp51, 2250)
+	trail = append(trail, reportPosition)
+
+	var trailLengthMeters float64
+	err := transaction.QueryRow(
+		`SELECT ST_Length(ST_MakeLine(ST_SetSRID(ST_MakePoint(longitude, latitude), 4326) ORDER BY point_number)::geography)
+		 FROM unnest($1::double precision[], $2::double precision[])
+		      WITH ORDINALITY AS points (longitude, latitude, point_number)`,
+		pq.Array(longitudesOf(trail)), pq.Array(latitudesOf(trail)),
+	).Scan(&trailLengthMeters)
+	require.NoError(test, err)
+
+	// 1% of the road: a straight piece between two points stays within about
+	// 2 meters of the curve, so the pieces add up to almost the road's length.
+	assert.InDelta(test, 1000, trailLengthMeters, 10)
+}
+
+// longitudesOf and latitudesOf split positions into the two lists of numbers
+// that PostGIS queries take.
+func longitudesOf(positions []hazards.Position) []float64 {
+	longitudes := make([]float64, 0, len(positions))
+	for _, position := range positions {
+		longitudes = append(longitudes, position.Longitude)
+	}
+	return longitudes
+}
+
+func latitudesOf(positions []hazards.Position) []float64 {
+	latitudes := make([]float64, 0, len(positions))
+	for _, position := range positions {
+		latitudes = append(latitudes, position.Latitude)
+	}
+	return latitudes
+}
 
 // The whole point of approach paths, on a real mountain road: from every place
 // in the bends before the pothole, the vehicle is told about it, with the
 // distance by road.
 func TestRealRoadAHazardBeyondTheBendsIsFoundAllTheWayThroughThem(test *testing.T) {
-	southbound := loadTestRoad(test, "m2_southbound")
+	southbound := loadTestRoad(test, saltRangeTestDataFile, "m2_southbound")
 	for _, vehicleMetersAlong := range []float64{120, 300, 500, 700, 900, 1050} {
 		test.Run(fmt.Sprintf("vehicle %.0f meters along", vehicleMetersAlong), func(test *testing.T) {
 			transaction := testdatabase.NewTransaction(test)
@@ -207,7 +336,7 @@ func TestRealRoadAHazardBeyondTheBendsIsFoundAllTheWayThroughThem(test *testing.
 // can find it. This test records what the circle does on real bends, which is
 // the reason the paths were built (docs/design.md section 5).
 func TestRealRoadWithoutATrailTheCircleLosesTheHazardInTheBends(test *testing.T) {
-	southbound := loadTestRoad(test, "m2_southbound")
+	southbound := loadTestRoad(test, saltRangeTestDataFile, "m2_southbound")
 
 	// In the bends the road points away from the pothole, and the circle
 	// looks where the road points.
@@ -235,7 +364,7 @@ func TestRealRoadWithoutATrailTheCircleLosesTheHazardInTheBends(test *testing.T)
 }
 
 func TestRealRoadAVehiclePastTheHazardIsNotToldAboutIt(test *testing.T) {
-	southbound := loadTestRoad(test, "m2_southbound")
+	southbound := loadTestRoad(test, saltRangeTestDataFile, "m2_southbound")
 	transaction := testdatabase.NewTransaction(test)
 	reportPotholeOnTheSouthboundCarriageway(test, transaction, southbound, true)
 
@@ -247,8 +376,8 @@ func TestRealRoadAVehiclePastTheHazardIsNotToldAboutIt(test *testing.T) {
 // rule keeps it out, and it must: that pothole is not on the northbound
 // carriageway.
 func TestRealRoadTheOppositeCarriagewayIsNotToldAboutTheHazard(test *testing.T) {
-	southbound := loadTestRoad(test, "m2_southbound")
-	northbound := loadTestRoad(test, "m2_northbound")
+	southbound := loadTestRoad(test, saltRangeTestDataFile, "m2_southbound")
+	northbound := loadTestRoad(test, saltRangeTestDataFile, "m2_northbound")
 
 	// Places beside the path (300 and 800 meters along the southbound side)
 	// and one beyond the pothole, driving towards it (1,400 meters along).
@@ -268,8 +397,8 @@ func TestRealRoadTheOppositeCarriagewayIsNotToldAboutTheHazard(test *testing.T) 
 // side. A vehicle that has followed it to its end, 130 meters on, has left the
 // pothole's road and is no longer told about it.
 func TestRealRoadAVehicleThatLeftTheMotorwayIsNotToldAboutTheHazard(test *testing.T) {
-	southbound := loadTestRoad(test, "m2_southbound")
-	serviceRoad := loadTestRoad(test, "service_road_2")
+	southbound := loadTestRoad(test, saltRangeTestDataFile, "m2_southbound")
+	serviceRoad := loadTestRoad(test, saltRangeTestDataFile, "service_road_2")
 	transaction := testdatabase.NewTransaction(test)
 	reportPotholeOnTheSouthboundCarriageway(test, transaction, southbound, true)
 
