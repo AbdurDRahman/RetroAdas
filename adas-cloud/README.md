@@ -63,10 +63,10 @@ right row get matched?) against a real Postgres+PostGIS instance via
 `database/testdatabase`, not mocks — PostGIS geography math is exactly the kind
 of thing you don't want to fake.
 
-The road-following search is also tested on a real road: about 5 kilometers of
-the M-2 motorway through the Salt Range, in `internal/hazards/testdata/`. That
-map data is © OpenStreetMap contributors, under the Open Database License
-(details in `internal/hazards/testdata/README.md`).
+The road-following search is also tested on real roads: the M-2 motorway
+through the Salt Range, and the SP51 and the SS131 in Sardinia, in
+`internal/hazards/testdata/`. That map data is © OpenStreetMap contributors,
+under the Open Database License (details in `internal/hazards/testdata/README.md`).
 
 **k6 scripts (`load-tests/k6/`)** — black-box simulation of real device
 traffic against the deployed API, standing in for hardware that doesn't

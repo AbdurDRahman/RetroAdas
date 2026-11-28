@@ -19,6 +19,11 @@ Entry template:
 
 ---
 
+### C-121 Road-following tests on a zigzag and beside parallel roads — 2026-11-28 — `0fab14f`, `20886a9`
+- **Changed:** test data from two roads in Sardinia (the SP51's zigzag of 19 hairpins; the SS131's carriageways and a service road beside them) and tests in `real_road_hairpins_test.go` and `real_road_parallel_test.go`; test trails are recorded like a device's, and test headings are the road's direction at the vehicle's spot (the tangent).
+- **Decided:** design section 5. Also: geography `ST_LineSubstring` is wrong on lines of several segments in PostGIS 3.5.2 (bug 5874, which led to C-122), so the trail helper samples the whole road in one `ST_LineInterpolatePoints` pass (one interpolation per meter took the tests from 2 to 42 seconds); a heading towards a point 10 meters ahead is turned into a bend by up to about 30° and made tip cases fail that a real receiver would pass; the M-2 circle case at 120 meters was dropped, because the pothole sits at the circle's edge there; the reach experiments ran outside the repository, and their numbers are in C-123.
+- **Follow-ups:** C-123
+
 ### C-122 Database image upgraded and pinned exactly — 2026-11-27 — `2364a5c`
 - **Changed:** `17-3.5` (a tag no longer updated: Postgres 17.5, PostGIS 3.5.2) → `postgis/postgis:18-3.6` (Postgres 18.6, PostGIS 3.6.4) by tag and digest, in `docker-compose.yml` and the GitHub workflow; volume mounted at `/var/lib/postgresql`; `README.md` says how to move to a newer image.
 - **Decided:** design section 9. Also: the old version was chosen from memory, never checked on Docker Hub, so C-003's "3.5.2 is pinned" was never true of a bare tag; `docker buildx imagetools inspect` reads a tag's versions without downloading it; the job's database was reproduced locally with `docker run` before pushing.

@@ -54,8 +54,8 @@ Downloaded on 2026-11-27 with `way["highway"]["ref"~"^(SP51|SS392)$"](40.80,9.05
 | `ss131_northbound` | The northbound carriageway along the same stretch, 8 to 12 meters from the other. |
 | `service_road_southbound` | The "Complanare sinistra", a two-way service road beside the southbound carriageway (OpenStreetMap way 139845553), its points in the southbound direction. |
 
-From 520 meters along the service road to its end (4,300 meters), it runs 14
-to 40 meters from the southbound carriageway, and within 20 meters of it for
-1,505 meters of that.
+From 520 meters along the service road to its end, 4,830 meters along (a
+stretch of about 4,300 meters), it runs 14 to 40 meters from the southbound
+carriageway, and within 20 meters of it for 1,505 meters of that.
 
 Downloaded on 2026-11-27 with `way["highway"="trunk"]["ref"="SS131"](39.53,8.82,39.61,8.92); way(id:139845553); out tags geom;`.

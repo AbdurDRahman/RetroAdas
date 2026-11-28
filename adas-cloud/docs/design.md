@@ -281,6 +281,9 @@ constants:
   amount.
 - A hazard's distance is measured along the path from the vehicle's place on it to the path's
   end. If several of its paths match, the shortest distance is used.
+- **The vehicle's place on a path is the nearest one** (C-121). Where a path comes near the
+  vehicle in several places, as down a zigzag, the others are not considered: on the SP51's 19
+  hairpins a vehicle on the path's own road was never put on another leg.
 - **A hazard whose paths don't match this vehicle is still returned by the circle** (user's
   call), and every hazard in the answer says how it was found: `road` or `straight_ahead`. A
   device can announce a `road` match firmly and a `straight_ahead` match more softly. Leaving
@@ -290,9 +293,21 @@ constants:
 - A hazard found both ways counts as `road`.
 - Below 5 kilometers per hour the heading isn't trusted, so only the centered circle is used.
 
-**Testing** uses real road geometry: a stretch of the M-2 motorway through the Salt Range
-(curves, two carriageways) taken from OpenStreetMap, with demo trails and hazards placed on it
-and polls from different positions.
+**Known limits, measured on real roads (C-121):**
+- **At a hairpin tip, a position 8 meters off sideways can miss.** The vehicle's nearest place
+  on the path moves back from the tip to where the road still points more than 60° away, and
+  that poll gets only the circle. With typical positioning errors, 7 of 100 polls at the SP51's
+  tips missed, but none of 50 drives up the zigzag went without a `road` warning: the next poll
+  finds the hazard.
+- **Another road within 20 meters of a path, going the same way, is matched as the path's
+  road** (C-123): the leg above a hazard on the SP51's zigzag, and the service road beside the
+  SS131. Its measured size is in C-123.
+
+**Testing** uses real road geometry from OpenStreetMap (`internal/hazards/testdata/README.md`):
+the M-2 through the Salt Range (curves on a fast road, two carriageways), the SP51 on Monte
+Limbara (a zigzag of 19 hairpins) and the SS131 on the Campidano plain (carriageways 8 to 12
+meters apart, a service road beside them). Trails are recorded as a device would record them,
+and polls come from different positions.
 
 **Rejected for now:** map matching (snapping vehicles to OpenStreetMap roads with a matching
 engine such as Valhalla, then walking the road network ahead). It is the mainstream approach,
@@ -871,6 +886,7 @@ been deployed, so no follow-up migration is needed; local databases are reset wi
 | Paths are lines of straight segments compared as lines; smooth interpolation rejected (C-117) | Section 5 |
 | Road-following search: a path within 20 meters, heading within 60° of the path's direction, distance measured along the path with no limit on it (user's call; a limit of twice the lookahead distance was dropped); direction judged by the path, not the hazard's heading (C-118) | Section 5 |
 | A hazard whose paths don't match the vehicle is still returned by the circle; each hazard carries `matched_by` (`road` or `straight_ahead`) (user's call, C-118) | Sections 5 and 8 |
+| The vehicle's place on a path is the nearest one only; known limits at hairpin tips and beside same-direction roads, measured on real roads (C-121) | Section 5 |
 | Polling numbers are configuration, not architecture | Section 5 |
 | The search returns only the vehicle's own direction for tags where direction matters; below 5 kilometers per hour the heading is not trusted, so the circle is centered on the vehicle with no direction filter (C-103) | Section 5 |
 | Each device confirms a hazard at most once; nearest match wins | Section 6 |
