@@ -18,7 +18,8 @@ Task template:
 - **Who:** me | claude | tbd   (claude = written via /code-with-me)
 ```
 
-ID ranges: `C-0xx` Stage 0, `C-1xx` Stage 1, `C-2xx` Stage 2, `C-3xx` Stage 3.
+ID ranges: `C-0xx` Stage 0, `C-1xx` Stage 1, `C-2xx` Stage 2, `C-3xx` Stage 3. Tasks moved to
+Stage X keep their IDs.
 
 ---
 
@@ -29,40 +30,6 @@ All Stage 0 tasks are done (see `DONE.md`).
 ---
 
 ## Stage 1 — Laptop (core API, all features, docker compose)
-
-### C-123 False road matches beside a path, going the same way
-- **Goal:** a vehicle on another road that runs within 20 meters of a hazard's path, in the same direction, is told the hazard is on its road (`road`); it should get at most `straight_ahead`. Found in C-121 on two real roads, each with a skipped test: on the SP51 zigzag, the leg above a pothole (17 to 21 meters from the pothole's leg, about 25 meters of road); on the SS131, the service road beside the carriageway (14 to 19 meters away, about 1,500 meters of road).
-- **Measured in C-121** (an experiment outside the repository: the vehicle's position off sideways with a spread of 4 meters, the trail's off by about 4 meters drifting slowly, 50 drives per case; polls every 150 meters at 30 kilometers per hour on the SP51, 233 meters at 70 on the service road, 333 meters at 100 on the carriageway):
-
-  | Reach | SP51 drives down falsely told `road` | SS131 service road drives falsely told `road` | SP51 polls driving up missed | SS131 carriageway polls missed |
-  |---|---|---|---|---|
-  | 20 meters (today) | 7 of 50 | 49 of 50 | 9 of 334 | 0 of 150 |
-  | 15 meters | 1 of 50 | 37 of 50 | 9 of 334 | 0 of 150 |
-  | 12 meters | 1 of 50 | 20 of 50 | 13 of 334 | 2 of 150 |
-  | 10 meters | 0 of 50 | 15 of 50 | 24 of 334 | 3 of 150 |
-
-  At every reach, no drive towards the hazard went without a `road` warning.
-- **Done when:** either the skipped C-121 tests pass, or the limit is accepted and written in `docs/design.md` section 5 with its measured size, and the tests are changed to record it.
-- **Touches:** `internal/hazards/road_following_search.go`, `internal/hazards/real_road_*_test.go`, `docs/design.md` section 5 (and section 8 if the poll request changes).
-- **Depends on:** —
-- **Discuss:** accept or fix. A smaller reach fixes the zigzag but not a road 14 meters away, because the vehicle's and the trail's errors together spread about 5 meters. Other options: the vehicle sends its last few breadcrumbs with each poll and the server also requires them to follow the path (fixes the zigzag, where the vehicle arrives from another direction; unproven for a truly parallel road; more data per poll, and location history in every request, section 7); map matching (rejected for now in section 5); accepting that roads going the same way less than about 20 meters apart can't be told apart by position. Whether to keep the experiment as code in the repository.
-- **Who:** tbd
-
-### C-119 Approach trails from passing vehicles
-- **Goal:** a device that drives past a known hazard can add its trail to it, so every way of reaching the hazard gets covered quickly — also by devices that may not report that tag, and for hazards first reported without a trail.
-- **Done when:** a core function (and its endpoint, with C-105) accepts a hazard ID and an approach path from an authenticated device; the path must end near that hazard; it adds no confirmation and does not reset the expiry; it goes through `addApproachPath`, so the same-route check and the limits per hazard and per device apply; because it does not run under a report's tag lock, two additions to one hazard at the same instant must not leave it with more than 8 paths; tests cover it.
-- **Touches:** `internal/hazards/`, handlers, `docs/design.md` section 8.
-- **Depends on:** C-105 (for the endpoint)
-- **Discuss:** the endpoint's shape; a rate limit; how a device decides it has "passed" a hazard; whether devices need the hazard's own position to decide (they already receive it).
-- **Who:** tbd
-
-### C-120 Device contract for approach trails
-- **Goal:** the Jetson code and the mobile app record breadcrumbs and send them, in the form the server expects.
-- **Done when:** a short contract is written and handed to the owners of the Jetson code and the app: the recording rule and limits in `docs/design.md` section 5 (a point every 25 meters and on a heading change over 30°, a new trail after a positioning gap, no trail with fewer than 2 points), when to send a trail (with a report, and after passing a hazard), the JSON shape, and how to use a search answer (each answer replaces the previous list, so a hazard missing from the newest answer is dropped; `matched_by` and the distance decide how and when to announce a hazard); the feature spec (`../features/feature-2-crowdsourced-hazards.md`) describes the capability.
-- **Touches:** `../features/feature-2-crowdsourced-hazards.md`, a note for the device owners.
-- **Depends on:** C-119
-- **Discuss:** —
-- **Who:** tbd
 
 ### C-104 Handshake
 - **Goal:** devices check in at boot so a misconfigured or revoked device finds out immediately (`docs/design.md` section 8).
@@ -271,5 +238,46 @@ All Stage 0 tasks are done (see `DONE.md`).
 - **Done when:** `docs/future-work.md` covers PgBouncer, read replicas, a finer report lock (per tag and map cell, if one tag ever nears about 190 reports per second — `docs/design.md` section 6), and anything else found along the way, each with a "when it would be needed" trigger based on our measured numbers.
 - **Touches:** `docs/future-work.md`.
 - **Depends on:** C-308
+- **Discuss:** —
+- **Who:** tbd
+
+---
+
+## Stage X — Extensions (place in the order not decided yet)
+
+Tasks that extend features already working, moved out of Stage 1 so it can finish. Where this
+stage goes among the others is decided later.
+
+### C-123 False road matches beside a path, going the same way
+- **Goal:** a vehicle on another road that runs within 20 meters of a hazard's path, in the same direction, is told the hazard is on its road (`road`); it should get at most `straight_ahead`. Found in C-121 on two real roads, each with a skipped test: on the SP51 zigzag, the leg above a pothole (17 to 21 meters from the pothole's leg, about 25 meters of road); on the SS131, the service road beside the carriageway (14 to 19 meters away, about 1,500 meters of road).
+- **Measured in C-121** (an experiment outside the repository: the vehicle's position off sideways with a spread of 4 meters, the trail's off by about 4 meters drifting slowly, 50 drives per case; polls every 150 meters at 30 kilometers per hour on the SP51, 233 meters at 70 on the service road, 333 meters at 100 on the carriageway):
+
+  | Reach | SP51 drives down falsely told `road` | SS131 service road drives falsely told `road` | SP51 polls driving up missed | SS131 carriageway polls missed |
+  |---|---|---|---|---|
+  | 20 meters (today) | 7 of 50 | 49 of 50 | 9 of 334 | 0 of 150 |
+  | 15 meters | 1 of 50 | 37 of 50 | 9 of 334 | 0 of 150 |
+  | 12 meters | 1 of 50 | 20 of 50 | 13 of 334 | 2 of 150 |
+  | 10 meters | 0 of 50 | 15 of 50 | 24 of 334 | 3 of 150 |
+
+  At every reach, no drive towards the hazard went without a `road` warning.
+- **Done when:** either the skipped C-121 tests pass, or the limit is accepted and written in `docs/design.md` section 5 with its measured size, and the tests are changed to record it.
+- **Touches:** `internal/hazards/road_following_search.go`, `internal/hazards/real_road_*_test.go`, `docs/design.md` section 5 (and section 8 if the poll request changes).
+- **Depends on:** —
+- **Discuss:** accept or fix. A smaller reach fixes the zigzag but not a road 14 meters away, because the vehicle's and the trail's errors together spread about 5 meters. Other options: the vehicle sends its last few breadcrumbs with each poll and the server also requires them to follow the path (fixes the zigzag, where the vehicle arrives from another direction; unproven for a truly parallel road; more data per poll, and location history in every request, section 7); map matching (rejected for now in section 5); accepting that roads going the same way less than about 20 meters apart can't be told apart by position. Whether to keep the experiment as code in the repository.
+- **Who:** tbd
+
+### C-119 Approach trails from passing vehicles
+- **Goal:** a device that drives past a known hazard can add its trail to it, so every way of reaching the hazard gets covered quickly — also by devices that may not report that tag, and for hazards first reported without a trail.
+- **Done when:** a core function (and its endpoint, with C-105) accepts a hazard ID and an approach path from an authenticated device; the path must end near that hazard; it adds no confirmation and does not reset the expiry; it goes through `addApproachPath`, so the same-route check and the limits per hazard and per device apply; because it does not run under a report's tag lock, two additions to one hazard at the same instant must not leave it with more than 8 paths; tests cover it.
+- **Touches:** `internal/hazards/`, handlers, `docs/design.md` section 8.
+- **Depends on:** C-105 (for the endpoint)
+- **Discuss:** the endpoint's shape; a rate limit; how a device decides it has "passed" a hazard; whether devices need the hazard's own position to decide (they already receive it).
+- **Who:** tbd
+
+### C-120 Device contract for approach trails
+- **Goal:** the Jetson code and the mobile app record breadcrumbs and send them, in the form the server expects.
+- **Done when:** a short contract is written and handed to the owners of the Jetson code and the app: the recording rule and limits in `docs/design.md` section 5 (a point every 25 meters and on a heading change over 30°, a new trail after a positioning gap, no trail with fewer than 2 points), when to send a trail (with a report, and after passing a hazard), the JSON shape, and how to use a search answer (each answer replaces the previous list, so a hazard missing from the newest answer is dropped; `matched_by` and the distance decide how and when to announce a hazard); the feature spec (`../features/feature-2-crowdsourced-hazards.md`) describes the capability.
+- **Touches:** `../features/feature-2-crowdsourced-hazards.md`, a note for the device owners.
+- **Depends on:** C-119
 - **Discuss:** —
 - **Who:** tbd

@@ -169,7 +169,8 @@ Every piece of work is one task from `TASKS.md`, taken through five steps:
    `TASKS.md` as new tasks, and commit.
 
 The work runs in stages: 0 Foundations → 1 Laptop (docker compose) →
-2 Single Azure VM → 3 Multi-server Kubernetes. `docs/design.md` is the agreed
+2 Single Azure VM → 3 Multi-server Kubernetes. Stage X holds extensions to features
+that already work; where it goes in that order is not decided yet. `docs/design.md` is the agreed
 backend design and the one place where design facts are written; changing one
 of its decisions is a task of its own.
 
