@@ -83,7 +83,10 @@ exactly like the documented request format from day one.
 
 ## Setup
 
-Needs Docker (on WSL: Docker Desktop with WSL integration enabled) and Go 1.24.
+Needs Docker (on WSL: Docker Desktop with WSL integration enabled) and Go. The exact Go
+version is in `go.mod` (`toolchain go1.27.4`); any Go from 1.21 on downloads that version by
+itself the first time it runs in this folder (as long as `go env GOTOOLCHAIN` says `auto`, the
+default).
 
 ```bash
 # 1. Start Postgres 18 + PostGIS 3.6. The first start creates the empty
@@ -152,6 +155,20 @@ The image is named by tag and digest, so it never changes by itself (why:
 
 A new major Postgres version may also move the image's data folder: from 18 on the
 volume is mounted at `/var/lib/postgresql`, not `/var/lib/postgresql/data`.
+
+### Moving to a newer Go and newer dependencies
+
+Go fixes security problems only in its newest two major versions, so the version in
+`go.mod` is checked at each stage boundary (C-124). To move up:
+
+1. See the current releases: `curl -s "https://go.dev/dl/?mode=json" | grep '"version"'`.
+2. `go mod edit -go=1.N.0 -toolchain=go1.N.P` (the minimum version, then the exact one
+   everybody builds with). The GitHub workflow reads the version from `go.mod`.
+3. See which dependencies have a newer release: `go list -m -u all | grep '\['`. Move
+   each up with `go get module@version`, then `go mod tidy`. A dependency's newest release
+   may need a newer Go than ours: its `go` line is at
+   `https://proxy.golang.org/<module>/@v/<version>.mod`.
+4. `gofmt -l .`, `go vet ./...`, `go build ./...`, `go test ./...`, `go run ./cmd/migrate`.
 
 ## How work is organized
 

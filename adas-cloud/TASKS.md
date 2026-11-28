@@ -31,12 +31,21 @@ All Stage 0 tasks are done (see `DONE.md`).
 
 ## Stage 1 — Laptop (core API, all features, docker compose)
 
+### C-125 Database driver: pgx
+- **Goal:** fewer network round trips per query once the database is on its own server (Stage 3). `lib/pq` prepares every query with parameters in a round trip of its own before running it (two per query), and is in maintenance mode; pgx runs a repeated query in one.
+- **Done when:** the server, the migration runner and the tests use pgx through its `database/sql` adapter (`github.com/jackc/pgx/v5/stdlib`), so the code keeps `*sql.DB` and `*sql.Tx`; `pq.Array`, `*pq.Error` and `pq.QuoteIdentifier` are replaced; `lib/pq` is gone from `go.mod`; all tests pass.
+- **Touches:** `database/connection.go`, `database/testdatabase/`, `database/*_test.go`, `internal/hazards/` (arrays), `go.mod`.
+- **Depends on:** —
+- **Discuss:** pgx's statement cache and how it behaves with goose and with a connection pooler later (PgBouncer is in C-309); how arrays are passed; how the tests read a Postgres error code.
+- **Who:** tbd
+
 ### C-105 HTTP layer
 - **Goal:** expose the three endpoints over HTTP with consistent authentication, validation and errors.
 - **Done when:** `POST /v1/devices/handshake`, `POST /v1/hazards` (including the optional approach path from C-117), `GET /v1/hazards` are routed in `cmd/server`; authentication middleware reads `X-Device-Id` / `X-Api-Key` (same as the k6 scripts) and calls `devices.Authenticate` with `configuration.APIKeyPepper`, on every route, the handshake included (its own check repeats it once per boot, user's call); the handshake handler calls `handshake.Handle` and maps `ErrUnauthorized` → 401 `unauthorized`, `ErrDeviceRevoked` → 403 `device_revoked`, anything else → 500; status codes, bodies and the error shape follow `docs/design.md` section 8 (`created` → 201, `confirmed` / `already_reported` → 200; `source` derived from the device type); the `POST /v1/hazards` handler runs each report in **its own short transaction** (begin, `ProcessReport`, commit — nothing slow inside, because other reports of the same tag wait for it, C-116), checks only the request's shape, builds a `hazards.Report` (optional fields as pointers; `ReportedBy` and `DeviceType` from authentication) and maps `ProcessReport`'s named errors: `ErrUnknownEventTag` → 400 `unknown_event_tag`, `ErrEventTagNotAllowed` → 403 `event_tag_not_allowed`, `ErrInvalidConfidence` and `ErrInvalidApproachPath` → 400 `invalid_request`, anything else → 500; the response carries `approach_path_stored`; each hazard in a search answer carries `matched_by`; the `GET /v1/hazards` handler refuses a missing, non-numeric, not-a-number or out-of-range latitude, longitude, heading or speed with `400 invalid_request`, calls `hazards.FindNearby` with `configuration.PollingRules`, and writes `distance_meters` and `poll_distance_meters` as whole meters; handler tests use `httptest`.
 - **Touches:** `cmd/server/main.go`, new `internal/httpapi/` (or similar), core package signatures.
-- **Depends on:** C-104
-- **Discuss:** core functions currently take `*sql.Tx` — switch to a small `Querier` interface so handlers can pass `*sql.DB` or a transaction and tests keep using rollback transaction? Package name/layout for handlers. (Error shape decided in C-001.)
+- **Decided in Discuss (2026-11-28):** reads go straight to the connection pool, to save round trips once the database is on its own server: `hazards.FindNearby`, `devices.Authenticate` and `handshake.Handle` take a small interface that `*sql.DB` and `*sql.Tx` both satisfy; `hazards.ProcessReport` keeps `*sql.Tx` (its tag lock lasts only as long as a transaction) and runs through one `runInTransaction` function, which tests replace with one that uses the test's rolled-back transaction; handlers live in `internal/httpapi/` on the standard `http.ServeMux`; unknown fields in a report body are refused; speed must be 0 or more with no upper limit; an unknown path or method gets the router's plain-text 404 or 405, written down in `docs/design.md` section 8.
+- **Depends on:** C-104, C-125
+- **Discuss:** —
 - **Who:** tbd
 
 ### C-106 Server hardening
@@ -71,22 +80,6 @@ All Stage 0 tasks are done (see `DONE.md`).
 - **Discuss:** fixed or sliding time window for the counter; how old counter rows are cleaned up. (Decided in C-001: per-device limit in the database, per-IP limits at the proxy / ingress in Stage 2/3; GET needs full authentication.)
 - **Who:** tbd
 
-### C-111 Mobile-app support
-- **Goal:** the companion app can submit manual reports, show a hazard map, and show the user's contribution score.
-- **Done when:** `GET /v1/hazards/map` (bounding box, at most about 20 × 20 kilometers, at most 500 results) and `GET /v1/devices/me/contributions` (raw counts) work as in `docs/design.md` section 8; manual reports are distinguishable (the `source` column from C-102); tests pass.
-- **Touches:** `database/migrations/00x_*.sql`, `internal/hazards/`, new handlers, docs.
-- **Depends on:** C-105, C-110 (confirmation tracking feeds the score)
-- **Discuss:** score formula; per-user vs per-device identity for the app. (Decided in C-001: a manual report's `confidence` is null.)
-- **Who:** tbd
-
-### C-114 Mobile-app device registration
-- **Goal:** `POST /v1/devices/register` (`docs/design.md` section 7) — phones can't be pre-provisioned like Jetson units, and a key built into the app can be extracted from it. Phones need a way to get their own `device_id` + API key.
-- **Done when:** a registration endpoint issues a key to a new phone install (stores only the hash); it is rate limited per source; registered phones are `device_type = mobile_app` and can be revoked like any device.
-- **Touches:** `internal/devices/`, new handler, `docs/design.md`.
-- **Depends on:** C-105, C-107, C-110
-- **Discuss:** abuse controls on registration (rate limit per IP? app attestation is out of scope); (trust level decided in C-001: same as Jetson units; manual reports are marked by `source`).
-- **Who:** tbd
-
 ### C-112 Container image
 - **Goal:** the server ships as one small image used unchanged in all three stages.
 - **Done when:** multi-stage `Dockerfile` (Go build → small runtime image) builds both `cmd/server` and `cmd/migrate` into `/app/server` and `/app/migrate` (the path `docker-entrypoint.sh` calls); uses `docker-entrypoint.sh` as `ENTRYPOINT`; `api` service added to `docker-compose.yml`; `docker compose up` gives a working API on :8080 with migrations applied.
@@ -109,7 +102,7 @@ All Stage 0 tasks are done (see `DONE.md`).
 
 ### C-201 Provision the VM
 - **Goal:** one VM that runs the same compose stack as the laptop.
-- **Done when:** VM up (size + region recorded), NSG allows only 22/80/443, Docker installed, SSH key access only; the database image checked for a newer digest before the first deploy (`README.md`, "Moving to a newer database image"); steps written in `docs/deploy-vm.md`.
+- **Done when:** VM up (size + region recorded), NSG allows only 22/80/443, Docker installed, SSH key access only; the database image checked for a newer digest, and Go and the dependencies for newer releases, before the first deploy (`README.md`, "Moving to a newer database image" and "Moving to a newer Go and newer dependencies"); steps written in `docs/deploy-vm.md`.
 - **Touches:** `docs/deploy-vm.md`, optional `deploy/vm/` scripts.
 - **Depends on:** C-113
 - **Discuss:** VM size vs credits; Postgres on the same VM for now (yes, per feature-2).
@@ -171,7 +164,7 @@ All Stage 0 tasks are done (see `DONE.md`).
 
 ### C-302 Postgres on its own VM
 - **Goal:** split the database from the API, as planned in feature-2 — only `DATABASE_URL` changes.
-- **Done when:** database VM running the pinned database image (checked for a newer digest first, as in C-201), data migrated from the Stage 2 VM, reachable only from cluster nodes; the API pool sized so replicas × `max_open_conns` < `max_connections`.
+- **Done when:** database VM running the pinned database image (checked for a newer digest first, and Go and the dependencies for newer releases, as in C-201), data migrated from the Stage 2 VM, reachable only from cluster nodes; the API pool sized so replicas × `max_open_conns` < `max_connections`.
 - **Touches:** `deploy/`, `config/` (pool settings), docs.
 - **Depends on:** C-301
 - **Discuss:** Postgres in Docker vs native on the database VM.
@@ -211,9 +204,9 @@ All Stage 0 tasks are done (see `DONE.md`).
 
 ### C-307 Archive expired hazards
 - **Goal:** expired hazards are kept in `hazards` until now (decided in C-001, `docs/design.md` section 6); at the end of the project, move them to a separate archive store so the live table stays small while the history is kept.
-- **Done when:** an archive command moves hazards past expiry (plus their confirmations) into the archive store in one transaction, is safe to run on several replicas at once, and runs on a schedule (Kubernetes CronJob); the contribution score still counts archived hazards; logs show how many rows moved.
+- **Done when:** an archive command moves hazards past expiry (plus their confirmations) into the archive store in one transaction, is safe to run on several replicas at once, and runs on a schedule (Kubernetes CronJob); if the contribution score (C-111) exists by then, it still counts archived hazards; logs show how many rows moved.
 - **Touches:** `cmd/archive/` (or a flag), `internal/hazards/`, a migration or second database, `deploy/k8s/`.
-- **Depends on:** C-102, C-111 (contribution score), C-304
+- **Depends on:** C-102, C-304 (and C-111, in Stage X, only if it is done first)
 - **Discuss:** separate database vs separate table or schema in the same database; how long after expiry a hazard is moved; schedule.
 - **Who:** tbd
 
@@ -227,7 +220,7 @@ All Stage 0 tasks are done (see `DONE.md`).
 
 ### C-309 Future-work notes
 - **Goal:** record what we deliberately left out.
-- **Done when:** `docs/future-work.md` covers PgBouncer, read replicas, a finer report lock (per tag and map cell, if one tag ever nears about 190 reports per second — `docs/design.md` section 6), and anything else found along the way, each with a "when it would be needed" trigger based on our measured numbers.
+- **Done when:** `docs/future-work.md` covers PgBouncer, read replicas, remembering a successful authentication for a few seconds per replica (one round trip less per request; a revoked device keeps working that long, a design decision), merging `FindNearby`'s two queries into one statement, a finer report lock (per tag and map cell, if one tag ever nears about 190 reports per second — `docs/design.md` section 6), and anything else found along the way, each with a "when it would be needed" trigger based on our measured numbers.
 - **Touches:** `docs/future-work.md`.
 - **Depends on:** C-308
 - **Discuss:** —
@@ -272,4 +265,20 @@ stage goes among the others is decided later.
 - **Touches:** `../features/feature-2-crowdsourced-hazards.md`, a note for the device owners.
 - **Depends on:** C-119
 - **Discuss:** —
+- **Who:** tbd
+
+### C-111 Mobile-app support
+- **Goal:** the companion app can submit manual reports, show a hazard map, and show the user's contribution score.
+- **Done when:** `GET /v1/hazards/map` (bounding box, at most about 20 × 20 kilometers, at most 500 results) and `GET /v1/devices/me/contributions` (raw counts) work as in `docs/design.md` section 8; manual reports are distinguishable (the `source` column from C-102); tests pass.
+- **Touches:** `database/migrations/00x_*.sql`, `internal/hazards/`, new handlers, docs.
+- **Depends on:** C-105, C-110 (confirmation tracking feeds the score)
+- **Discuss:** score formula; per-user vs per-device identity for the app. (Decided in C-001: a manual report's `confidence` is null.)
+- **Who:** tbd
+
+### C-114 Mobile-app device registration
+- **Goal:** `POST /v1/devices/register` (`docs/design.md` section 7) — phones can't be pre-provisioned like Jetson units, and a key built into the app can be extracted from it. Phones need a way to get their own `device_id` + API key.
+- **Done when:** a registration endpoint issues a key to a new phone install (stores only the hash); it is rate limited per source; registered phones are `device_type = mobile_app` and can be revoked like any device.
+- **Touches:** `internal/devices/`, new handler, `docs/design.md`.
+- **Depends on:** C-105, C-107, C-110
+- **Discuss:** abuse controls on registration (rate limit per IP? app attestation is out of scope); (trust level decided in C-001: same as Jetson units; manual reports are marked by `source`).
 - **Who:** tbd

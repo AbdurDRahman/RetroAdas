@@ -19,6 +19,11 @@ Entry template:
 
 ---
 
+### C-124 Go 1.27 — 2026-11-28 — `d70e719`
+- **Changed:** `go.mod` from `go 1.24` to `go 1.27.0` plus `toolchain go1.27.4`; goose v3.26.0 → v3.30.2 (needs Go 1.26), testify v1.11.0 → v1.12.1; `README.md` says how to move to a newer Go and newer dependencies.
+- **Decided:** `go` is the minimum version and `toolchain` the exact one everybody builds with; an older local Go fetches it by itself (`GOTOOLCHAIN=auto`), so nothing is installed by hand; Go and the dependencies are checked at each stage boundary like the database image (C-201, C-302), not by Dependabot. Also: like PostGIS in C-122, Go 1.24 had been chosen without checking and was out of security support; goose's API did not change.
+- **Follow-ups:** — (C-201 and C-302 gained the Go check)
+
 ### C-104 Handshake — 2026-11-28 — `3205e4e`
 - **Changed:** `handshake.Handle` checks a device's ID and key through `devices.Authenticate` and returns only `device_id` and `device_type`; refusals are the named errors `ErrUnauthorized` and `ErrDeviceRevoked`; the old polling fields are gone.
 - **Decided:** design section 8. Also: a database failure is returned as an error, never as `ErrUnauthorized` (tested by aborting the transaction with `SELECT 1 / 0` first); the handshake route goes through C-105's authentication middleware like every route, so the device is checked twice once per boot (user's call).
