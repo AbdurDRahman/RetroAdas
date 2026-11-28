@@ -19,6 +19,11 @@ Entry template:
 
 ---
 
+### C-104 Handshake — 2026-11-28 — `3205e4e`
+- **Changed:** `handshake.Handle` checks a device's ID and key through `devices.Authenticate` and returns only `device_id` and `device_type`; refusals are the named errors `ErrUnauthorized` and `ErrDeviceRevoked`; the old polling fields are gone.
+- **Decided:** design section 8. Also: a database failure is returned as an error, never as `ErrUnauthorized` (tested by aborting the transaction with `SELECT 1 / 0` first); the handshake route goes through C-105's authentication middleware like every route, so the device is checked twice once per boot (user's call).
+- **Follow-ups:** — (C-105 gained the handshake's error mapping)
+
 ### C-121 Road-following tests on a zigzag and beside parallel roads — 2026-11-28 — `0fab14f`, `20886a9`
 - **Changed:** test data from two roads in Sardinia (the SP51's zigzag of 19 hairpins; the SS131's carriageways and a service road beside them) and tests in `real_road_hairpins_test.go` and `real_road_parallel_test.go`; test trails are recorded like a device's, and test headings are the road's direction at the vehicle's spot (the tangent).
 - **Decided:** design section 5. Also: geography `ST_LineSubstring` is wrong on lines of several segments in PostGIS 3.5.2 (bug 5874, which led to C-122), so the trail helper samples the whole road in one `ST_LineInterpolatePoints` pass (one interpolation per meter took the tests from 2 to 42 seconds); a heading towards a point 10 meters ahead is turned into a bend by up to about 30° and made tip cases fail that a real receiver would pass; the M-2 circle case at 120 meters was dropped, because the pothole sits at the circle's edge there; the reach experiments ran outside the repository, and their numbers are in C-123.
