@@ -34,6 +34,11 @@ const (
 	// About 3 kilometers of the SP51 on Monte Limbara, Sardinia: a zigzag of
 	// 19 hairpins, its legs stacked 21 meters apart or more.
 	monteLimbaraTestDataFile = "monte_limbara_sp51.geojson"
+
+	// About 5 kilometers of the SS131 on the Campidano plain, Sardinia: two
+	// carriageways 8 to 12 meters apart, and a service road beside them going
+	// the same way.
+	campidanoTestDataFile = "campidano_ss131.geojson"
 )
 
 // testRoad is one road of a file: its points in driving order.
@@ -88,7 +93,11 @@ const roadLineSQL = `
 	)`
 
 // placeOnRoad returns the position a distance along the road from its start,
-// and the compass direction the road runs there (taken over the next 10 meters).
+// and the compass direction the road runs right there: from 1 meter before to
+// 1 meter after. That is the heading a receiver reports, worked out from the
+// vehicle's velocity at that moment. A direction towards a point further
+// ahead would already be turned into a bend, by up to about 30° at a tight
+// hairpin tip, and would make the vehicle seem to point where it doesn't.
 func placeOnRoad(test *testing.T, transaction *sql.Tx, road testRoad, metersAlong float64) (hazards.Position, float64) {
 	test.Helper()
 	var position hazards.Position
@@ -96,7 +105,9 @@ func placeOnRoad(test *testing.T, transaction *sql.Tx, road testRoad, metersAlon
 	err := transaction.QueryRow(
 		roadLineSQL+`
 		 SELECT ST_Y(place::geometry), ST_X(place::geometry),
-		        degrees(ST_Azimuth(place, ST_LineInterpolatePoint(line, least(($3::double precision + 10) / ST_Length(line), 1))))
+		        degrees(ST_Azimuth(
+		            ST_LineInterpolatePoint(line, greatest(($3::double precision - 1) / ST_Length(line), 0)),
+		            ST_LineInterpolatePoint(line, least(($3::double precision + 1) / ST_Length(line), 1))))
 		 FROM road,
 		      LATERAL (SELECT ST_LineInterpolatePoint(line, $3::double precision / ST_Length(line)) AS place) AS located`,
 		pq.Array(road.longitudes), pq.Array(road.latitudes), metersAlong,
@@ -220,14 +231,20 @@ func metersAlongRoadNearestTo(test *testing.T, transaction *sql.Tx, road testRoa
 // road swings from south to south-east, west, north-west and back to south.
 const potholeMetersAlong = 1100
 
-// reportPotholeOnTheSouthboundCarriageway sends a real report through
-// ProcessReport, as a Jetson driving the southbound carriageway would: the
-// pothole's position, the road's direction there and, if asked, the trail of
-// the kilometer before it.
+// reportPotholeOnTheSouthboundCarriageway reports the M-2 tests' pothole.
 func reportPotholeOnTheSouthboundCarriageway(test *testing.T, transaction *sql.Tx, southbound testRoad, withTrail bool) int64 {
 	test.Helper()
+	return reportPotholeOnRoad(test, transaction, southbound, potholeMetersAlong, withTrail)
+}
+
+// reportPotholeOnRoad sends a real report through ProcessReport, as a Jetson
+// driving the road would: the pothole's position a distance along the road,
+// the road's direction there and, if asked, the trail of the kilometer before
+// it.
+func reportPotholeOnRoad(test *testing.T, transaction *sql.Tx, road testRoad, potholeMetersAlong float64, withTrail bool) int64 {
+	test.Helper()
 	seedDevice(test, transaction, jetsonDeviceID, devices.DeviceTypeJetsonUnit)
-	potholePosition, roadDirectionDegrees := placeOnRoad(test, transaction, southbound, potholeMetersAlong)
+	potholePosition, roadDirectionDegrees := placeOnRoad(test, transaction, road, potholeMetersAlong)
 	report := hazards.Report{
 		EventTag:       "pothole",
 		Latitude:       potholePosition.Latitude,
@@ -238,7 +255,7 @@ func reportPotholeOnTheSouthboundCarriageway(test *testing.T, transaction *sql.T
 		DeviceType:     devices.DeviceTypeJetsonUnit,
 	}
 	if withTrail {
-		report.ApproachPath = trailAlongRoad(test, transaction, southbound, potholeMetersAlong-1000, potholeMetersAlong)
+		report.ApproachPath = trailAlongRoad(test, transaction, road, potholeMetersAlong-1000, potholeMetersAlong)
 	}
 	outcome, err := hazards.ProcessReport(transaction, report)
 	require.NoError(test, err)
@@ -250,15 +267,53 @@ func reportPotholeOnTheSouthboundCarriageway(test *testing.T, transaction *sql.T
 // a distance along it, heading the way the road runs there.
 func searchFromRoad(test *testing.T, transaction *sql.Tx, road testRoad, metersAlong float64) []hazards.NearbyHazard {
 	test.Helper()
+	return searchFromRoadAtSpeed(test, transaction, road, metersAlong, 100)
+}
+
+// searchFromRoadAtSpeed is searchFromRoad at another speed. The speed sets the
+// size of the straight-ahead circle (docs/design.md section 5); it doesn't
+// change which paths match.
+func searchFromRoadAtSpeed(test *testing.T, transaction *sql.Tx, road testRoad, metersAlong float64, speedKilometersPerHour float64) []hazards.NearbyHazard {
+	test.Helper()
 	position, roadDirectionDegrees := placeOnRoad(test, transaction, road, metersAlong)
+	return searchFromPosition(test, transaction, position, roadDirectionDegrees, speedKilometersPerHour)
+}
+
+// searchFromPosition polls with exactly what a device would send: a position,
+// a heading and a speed. Tests use it directly when the position is not on
+// the road, as with positioning error.
+func searchFromPosition(test *testing.T, transaction *sql.Tx, position hazards.Position, headingDegrees float64, speedKilometersPerHour float64) []hazards.NearbyHazard {
+	test.Helper()
 	searchResult, err := hazards.FindNearby(transaction, searchTestPollingRules, hazards.SearchQuery{
 		Latitude:               position.Latitude,
 		Longitude:              position.Longitude,
-		HeadingDegrees:         roadDirectionDegrees,
-		SpeedKilometersPerHour: 100,
+		HeadingDegrees:         headingDegrees,
+		SpeedKilometersPerHour: speedKilometersPerHour,
 	})
 	require.NoError(test, err)
 	return searchResult.Hazards
+}
+
+// reversedRoad is the same road driven the other way: its points in the
+// opposite order.
+func reversedRoad(road testRoad) testRoad {
+	var reversed testRoad
+	for index := len(road.longitudes) - 1; index >= 0; index-- {
+		reversed.longitudes = append(reversed.longitudes, road.longitudes[index])
+		reversed.latitudes = append(reversed.latitudes, road.latitudes[index])
+	}
+	return reversed
+}
+
+// assertNoRoadMatch checks that none of the hazards was found by following a
+// path. The straight-ahead circle may still return them (docs/design.md
+// section 5), marked as such, so this is the claim about the road search
+// alone: no path says "someone drove from here to that hazard".
+func assertNoRoadMatch(test *testing.T, nearbyHazards []hazards.NearbyHazard) {
+	test.Helper()
+	for _, nearbyHazard := range nearbyHazards {
+		assert.NotEqual(test, hazards.MatchedByRoad, nearbyHazard.MatchedBy, "hazard %d", nearbyHazard.ID)
+	}
 }
 
 // --- tests on the real roads ---
@@ -339,8 +394,10 @@ func TestRealRoadWithoutATrailTheCircleLosesTheHazardInTheBends(test *testing.T)
 	southbound := loadTestRoad(test, saltRangeTestDataFile, "m2_southbound")
 
 	// In the bends the road points away from the pothole, and the circle
-	// looks where the road points.
-	for _, vehicleMetersAlong := range []float64{120, 300, 700} {
+	// looks where the road points. Not at 120 meters: there the pothole lies
+	// at the circle's edge, so a degree or two of heading decides whether
+	// the circle catches it, and the test would check the noise.
+	for _, vehicleMetersAlong := range []float64{300, 700} {
 		test.Run(fmt.Sprintf("vehicle %.0f meters along gets nothing", vehicleMetersAlong), func(test *testing.T) {
 			transaction := testdatabase.NewTransaction(test)
 			reportPotholeOnTheSouthboundCarriageway(test, transaction, southbound, false)
